@@ -96,6 +96,68 @@ SPEED_DEFAULT = "balanced"
 def speed_presets(speed_key):
     return SPEED_PRESETS.get(speed_key, SPEED_PRESETS[SPEED_DEFAULT])
 
+
+# تصغير الدقة (الريزوليوشن): أقوى وسيلة لتصغير الحجم بدون التأثير على الجودة
+# المرئية عند نفس مستوى CRF/CQ، لأن عدد البكسلات يقل كثير فيقل عدد البتات
+# اللازمة، بينما جودة كل بكسل تضل نفسها. خيار واحد بس يُختار بكل مرة.
+RESOLUTION_PRESETS = {
+    "original": None,
+    "1080p": 1080,
+    "720p": 720,
+    "480p": 480,
+    "360p": 360,
+}
+
+RESOLUTION_LEVEL_LABELS = {
+    "original": "الدقة الأصلية (بدون أي تغيير بالريزوليوشن)",
+    "1080p": "1080p - فل إتش دي (تصغير كبير بالحجم، جودة شبه مطابقة للأصل)",
+    "720p": "720p - إتش دي (تصغير أكبر بالحجم، جودة ممتازة لمعظم الاستخدامات)",
+    "480p": "480p (تصغير كبير جداً بالحجم - مناسب للمشاركة السريعة عبر الإنترنت)",
+    "360p": "360p (أصغر حجم ممكن - جودة أساسية فقط، لأضيق حالات رفع الإنترنت)",
+}
+
+RESOLUTION_DEFAULT = "original"
+
+
+def build_scale_filter(path, resolution_key):
+    """يبني فلتر scale لتصغير الفيديو للارتفاع المطلوب (مع الحفاظ على نسبة
+    العرض للارتفاع تلقائياً)، بس فقط لو الفيديو الأصلي أكبر فعلاً من الدقة
+    المطلوبة - ما نكبّر فيديو أصغر من الدقة المختارة أبداً."""
+    target_height = RESOLUTION_PRESETS.get(resolution_key)
+    if not target_height:
+        return None
+    try:
+        res = get_resolution(path)
+    except Exception:
+        res = None
+    src_height = res[1] if res else None
+    if src_height and src_height <= target_height:
+        return None
+    return f"scale=-2:{target_height}"
+
+
+def effective_output_is_4k(path, resolution_key):
+    """هل الفيديو رح يطلع فعلياً 4K أو أعلى بعد تطبيق تصغير الدقة (لو مفعّل)؟
+    تُستخدم لحساب الحد الأدنى المعقول لبترات التشفير بدقة الإخراج الفعلية،
+    مش بدقة الفيديو الأصلي."""
+    target_height = RESOLUTION_PRESETS.get(resolution_key)
+    try:
+        res = get_resolution(path)
+    except Exception:
+        res = None
+    src_height = res[1] if res else None
+    if target_height and src_height and src_height > target_height:
+        return target_height >= 2100
+    if src_height is not None:
+        return src_height >= 2100
+    return is_4k_or_above(path)
+
+
+def combine_vf(*filters):
+    """يدمج أكثر من فلتر فيديو (وتجاهل أي None) بسلسلة -vf واحدة مفصولة بفواصل."""
+    parts = [f for f in filters if f]
+    return ",".join(parts) if parts else None
+
 # شعار واتار برودكشن - مضمّن داخل الملف نفسه (base64) حتى يبقى البرنامج
 # ملفاً واحداً محمولاً بدون أي صور أو موارد خارجية منفصلة.
 LOGO_HEADER_PNG_B64 = (
@@ -387,9 +449,9 @@ def build_x26x_2pass_cmds(path, out_path, codec, video_kbps, audio_kbps, vf=None
 
 def compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps=AUDIO_KBPS_DEFAULT,
                           denoise_level="off", copy_audio=False, progress_cb=None, cancel_event=None,
-                          speed=SPEED_DEFAULT):
+                          speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
     duration = get_duration_seconds(path)
-    four_k = is_4k_or_above(path)
+    four_k = effective_output_is_4k(path, resolution)
 
     # لو رح ننسخ الصوت الأصلي بدون إعادة ترميز، نحسب بترات الصوت الفعلية
     # (مش الافتراضية) عشان ميزانية بترات الفيديو تطلع أدق لتحقيق الحجم المطلوب.
@@ -402,7 +464,7 @@ def compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps
             f"({'4K' if four_k else 'لهذا الحجم'}؛ الحد الأدنى المعقول ~{floor}). "
             f"ستظهر عيوب ضغط واضحة عند هذا الحجم المستهدف.")
     video_kbps = max(video_kbps, 150)
-    vf = DENOISE_FILTERS.get(denoise_level)
+    vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
     map_args, sub_args = build_map_args(path, log)
 
     if encoder_key in ("av1_nvenc", "hevc_nvenc"):
@@ -464,12 +526,12 @@ def build_quality_cmd(path, out_path, encoder_key, quality_value, audio_kbps, vf
 
 def compress_quality(path, out_path, encoder_key, level, manual_value, log, audio_kbps=AUDIO_KBPS_DEFAULT,
                       denoise_level="off", copy_audio=False, progress_cb=None, cancel_event=None,
-                      speed=SPEED_DEFAULT):
+                      speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
     value = manual_value if manual_value is not None else QUALITY_PRESETS[encoder_key][level]
-    vf = DENOISE_FILTERS.get(denoise_level)
+    vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
     map_args, sub_args = build_map_args(path, log)
     log(f"  الترميز بواسطة {encoder_key} بجودة ثابتة (قيمة {value})"
-        f"{' مع تنعيم ضوضاء' if vf else ''}...")
+        f"{' مع تنعيم ضوضاء/تصغير دقة' if vf else ''}...")
     cmd = build_quality_cmd(path, out_path, encoder_key, value, audio_kbps, vf, map_args, sub_args,
                              copy_audio, speed=speed)
     duration = get_duration_seconds(path) if progress_cb else None
@@ -559,7 +621,7 @@ def compress_smart_percentage(path, out_path, percent_reduction, encoder_key, lo
                                quality_level="balanced", manual_value=None,
                                audio_kbps=AUDIO_KBPS_DEFAULT, denoise_level="off",
                                copy_audio=False, progress_cb=None, cancel_event=None,
-                               speed=SPEED_DEFAULT):
+                               speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
     before_mb = os.path.getsize(path) / (1024 * 1024)
     duration = get_duration_seconds(path)
 
@@ -567,7 +629,7 @@ def compress_smart_percentage(path, out_path, percent_reduction, encoder_key, lo
         f"لتحقيق تصغير {percent_reduction:.0f}%...")
     est = estimate_one(path, "quality", encoder_key, log, quality_level=quality_level,
                         manual_value=manual_value, denoise_level=denoise_level, sample_len=6.0,
-                        speed=speed)
+                        speed=speed, resolution=resolution)
 
     predicted_pct = None
     if est and est["estimated_mb"] and before_mb:
@@ -579,7 +641,8 @@ def compress_smart_percentage(path, out_path, percent_reduction, encoder_key, lo
             f"تضييق إضافي على الحجم.")
         compress_quality(path, out_path, encoder_key, quality_level, manual_value, log,
                           audio_kbps, denoise_level, copy_audio=copy_audio,
-                          progress_cb=progress_cb, cancel_event=cancel_event, speed=speed)
+                          progress_cb=progress_cb, cancel_event=cancel_event, speed=speed,
+                          resolution=resolution)
         return
 
     if predicted_pct is not None:
@@ -589,7 +652,7 @@ def compress_smart_percentage(path, out_path, percent_reduction, encoder_key, lo
         log("  تعذّر اختبار العيّنة، سنكمل مباشرة بوضع الحجم المستهدف.")
 
     target_mb = before_mb * (1 - percent_reduction / 100.0)
-    four_k = is_4k_or_above(path)
+    four_k = effective_output_is_4k(path, resolution)
     floor = quality_floor_kbps(four_k)
     needed_kbps = compute_video_kbps(target_mb, duration, audio_kbps) if duration > 0 else floor
 
@@ -605,7 +668,7 @@ def compress_smart_percentage(path, out_path, percent_reduction, encoder_key, lo
 
     compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps, denoise_level,
                           copy_audio=copy_audio, progress_cb=progress_cb, cancel_event=cancel_event,
-                          speed=speed)
+                          speed=speed, resolution=resolution)
 
 
 def unique_output_path(out_path):
@@ -623,7 +686,8 @@ def unique_output_path(out_path):
 def compress_one(path, mode, encoder_key, log, target_mb=None, quality_level=None,
                   manual_value=None, audio_kbps=AUDIO_KBPS_DEFAULT, denoise_level="off",
                   output_dir=None, smart_percent=None, copy_audio=False,
-                  progress_cb=None, cancel_event=None, speed=SPEED_DEFAULT):
+                  progress_cb=None, cancel_event=None, speed=SPEED_DEFAULT,
+                  resolution=RESOLUTION_DEFAULT):
     """ينفذ الضغط لملف واحد حسب الطريقة المختارة، ويرجع مسار الملف الناتج.
     لو output_dir محدد يُحفظ الناتج هناك، وإلا بجانب الفيديو الأصلي (كالسابق)."""
     if output_dir:
@@ -634,17 +698,17 @@ def compress_one(path, mode, encoder_key, log, target_mb=None, quality_level=Non
     if mode == "quality":
         compress_quality(path, out_path, encoder_key, quality_level, manual_value, log, audio_kbps,
                           denoise_level, copy_audio=copy_audio, progress_cb=progress_cb,
-                          cancel_event=cancel_event, speed=speed)
+                          cancel_event=cancel_event, speed=speed, resolution=resolution)
     elif mode == "size":
         compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps, denoise_level,
                               copy_audio=copy_audio, progress_cb=progress_cb, cancel_event=cancel_event,
-                              speed=speed)
+                              speed=speed, resolution=resolution)
     elif mode == "smart_percent":
         compress_smart_percentage(path, out_path, smart_percent, encoder_key, log,
                                    quality_level=quality_level, manual_value=manual_value,
                                    audio_kbps=audio_kbps, denoise_level=denoise_level,
                                    copy_audio=copy_audio, progress_cb=progress_cb,
-                                   cancel_event=cancel_event, speed=speed)
+                                   cancel_event=cancel_event, speed=speed, resolution=resolution)
     else:
         raise ValueError(f"طريقة غير معروفة: {mode}")
     return out_path
@@ -680,7 +744,12 @@ def extract_sample(path, start_seconds, duration_seconds, out_path, log):
 
 
 def measure_ssim(reference_path, encoded_path, log):
-    cmd = [FFMPEG, "-i", encoded_path, "-i", reference_path, "-lavfi", "ssim", "-f", "null", "-"]
+    # "scale2ref" يكبّر النسخة المضغوطة (لو كانت مصغّرة الدقة) لتطابق أبعاد
+    # الأصل قبل المقارنة - فلتر ssim يتطلب نفس الأبعاد بالضبط بالمدخلين، وهذا
+    # أيضاً المقياس المنطقي: "كيف ستبدو عند تكبيرها لنفس حجم الأصل".
+    cmd = [FFMPEG, "-i", encoded_path, "-i", reference_path, "-filter_complex",
+           "[0:v][1:v]scale2ref=flags=bicubic[enc][ref];[enc][ref]ssim",
+           "-f", "null", "-"]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     m = re.search(r"All:([0-9.]+)", proc.stderr)
     if m:
@@ -711,10 +780,10 @@ def pick_sample_starts(duration, sample_len=6.0):
 
 def estimate_one(path, mode, encoder_key, log, target_mb=None, quality_level=None,
                   manual_value=None, denoise_level="off", audio_kbps=AUDIO_KBPS_DEFAULT,
-                  sample_len=6.0, speed=SPEED_DEFAULT):
+                  sample_len=6.0, speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
     """يرجع dict فيه الحجم التقديري ومستوى الجودة المتوقع، أو None لو فشل."""
     duration = get_duration_seconds(path)
-    vf = DENOISE_FILTERS.get(denoise_level)
+    vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
     starts = pick_sample_starts(duration, sample_len)
 
     target_video_kbps = None
@@ -782,7 +851,7 @@ def extract_frame_png(path, timestamp_seconds, out_path, log, width=640):
 
 def preview_quality(path, mode, encoder_key, log, target_mb=None, quality_level=None,
                      manual_value=None, denoise_level="off", audio_kbps=AUDIO_KBPS_DEFAULT,
-                     sample_len=3.0, frame_width=640, speed=SPEED_DEFAULT):
+                     sample_len=3.0, frame_width=640, speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
     """
     معاينة سريعة لجودة الضغط على فيديو واحد: يسحب عيّنة قصيرة من منتصف الفيديو
     تقريباً، يضغطها بنفس الإعدادات المطلوبة، ثم يطلع صورتين (قبل/بعد) لنفس
@@ -798,7 +867,7 @@ def preview_quality(path, mode, encoder_key, log, target_mb=None, quality_level=
 
     eff_sample_len = min(sample_len, duration) if duration < sample_len else sample_len
     start = max(0.0, min(duration * 0.4, max(0.0, duration - eff_sample_len)))
-    vf = DENOISE_FILTERS.get(denoise_level)
+    vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
 
     tmp_dir = tempfile.mkdtemp(prefix="watar_preview_")
     raw = os.path.join(tmp_dir, "raw.mp4")
@@ -899,6 +968,7 @@ def run_gui():
     encoder_choice = tk.StringVar()
     denoise_var = tk.StringVar(value=DENOISE_LEVEL_LABELS["off"])
     speed_var = tk.StringVar(value=SPEED_LEVEL_LABELS[SPEED_DEFAULT])
+    resolution_var = tk.StringVar(value=RESOLUTION_LEVEL_LABELS[RESOLUTION_DEFAULT])
     copy_audio_var = tk.BooleanVar(value=False)
     delete_originals_var = tk.BooleanVar(value=False)
     status = tk.StringVar(value="جاهز")
@@ -1110,8 +1180,16 @@ def run_gui():
                                values=list(SPEED_LEVEL_LABELS.values()))
     speed_menu.pack(anchor="w", padx=12)
 
+    # --- الدقة (الريزوليوشن) ---------------------------------------------------
+    tk.Label(root, text="٥) الدقة (الريزوليوشن) النهائية - خيار واحد بس: تصغير الدقة أقوى وسيلة لتصغير\n"
+                         "الحجم كثير مع بقاء الجودة ممتازة (البرنامج ما يكبّر فيديو أصلاً أصغر من اختيارك):",
+             anchor="w", justify="right").pack(fill="x", **pad)
+    resolution_menu = ttk.Combobox(root, textvariable=resolution_var, state="readonly", width=63,
+                                    values=list(RESOLUTION_LEVEL_LABELS.values()))
+    resolution_menu.pack(anchor="w", padx=12)
+
     # --- تنعيم الضوضاء -------------------------------------------------------
-    tk.Label(root, text="٥) تنعيم ضوضاء الكاميرا قبل الضغط (يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش -\n"
+    tk.Label(root, text="٦) تنعيم ضوضاء الكاميرا قبل الضغط (يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش -\n"
                          "جرّبها وقارن؛ لفيديوهات نظيفة أصلاً مثل تصوير الشاشة ما تفيد كثير):",
              anchor="w", justify="right").pack(fill="x", **pad)
     denoise_menu = ttk.Combobox(root, textvariable=denoise_var, state="readonly", width=63,
@@ -1124,7 +1202,7 @@ def run_gui():
                    wraplength=660).pack(fill="x", padx=12, pady=(2, 0))
 
     # --- مكان الحفظ ----------------------------------------------------------
-    tk.Label(root, text="٦) مكان حفظ الفيديوهات بعد الضغط:", anchor="w").pack(fill="x", **pad)
+    tk.Label(root, text="٧) مكان حفظ الفيديوهات بعد الضغط:", anchor="w").pack(fill="x", **pad)
     output_mode_var = tk.StringVar(value="same")
     output_dir_var = tk.StringVar(value="")
 
@@ -1241,12 +1319,15 @@ def run_gui():
 
         speed_label_to_key = {v: k for k, v in SPEED_LEVEL_LABELS.items()}
         speed = speed_label_to_key.get(speed_var.get(), SPEED_DEFAULT)
+        resolution_label_to_key = {v: k for k, v in RESOLUTION_LEVEL_LABELS.items()}
+        resolution = resolution_label_to_key.get(resolution_var.get(), RESOLUTION_DEFAULT)
 
         return {
             "key": key, "mode": mode, "level": level, "manual_value": manual_value,
             "target_mb": target_mb, "denoise_level": denoise_level, "output_dir": output_dir,
             "smart_percent": smart_percent, "copy_audio": copy_audio_var.get(),
             "delete_originals": delete_originals_var.get(), "speed": speed,
+            "resolution": resolution,
         }
 
     def show_preview_window(path, res):
@@ -1281,6 +1362,10 @@ def run_gui():
                 f"~{res['estimated_mb']:.0f} MB\n"
                 f"الجودة المتوقعة: {res['verdict']}   (SSIM: {ssim_txt})\n"
                 "ملاحظة: هذه معاينة على عيّنة قصيرة فقط، فالنتيجة النهائية الحقيقية قد تختلف شوي.")
+        if res.get("resolution") and res["resolution"] != "original":
+            info += ("\nملاحظة إضافية: اخترت تصغير الدقة، فرقم SSIM هون يقارن النسخة المصغّرة بعد تكبيرها "
+                     "مرة ثانية لحجم الأصل - فيطلع الرقم أقل مما لو شفت الفيديو بحجمه الطبيعي المصغّر "
+                     "(على شاشة أصغر أو جوال مثلاً) حيث الفرق أخف بكثير مما يوحي الرقم.")
         tk.Label(win, text=info, justify="right", padx=10, pady=6).pack()
         tk.Button(win, text="إغلاق", command=win.destroy).pack(pady=8)
 
@@ -1310,6 +1395,8 @@ def run_gui():
         denoise_level = denoise_label_to_key.get(denoise_var.get(), "off")
         speed_label_to_key = {v: k for k, v in SPEED_LEVEL_LABELS.items()}
         speed = speed_label_to_key.get(speed_var.get(), SPEED_DEFAULT)
+        resolution_label_to_key = {v: k for k, v in RESOLUTION_LEVEL_LABELS.items()}
+        resolution = resolution_label_to_key.get(resolution_var.get(), RESOLUTION_DEFAULT)
 
         preview_btn["state"] = "disabled"
         status.set("جاري تجهيز المعاينة...")
@@ -1317,7 +1404,8 @@ def run_gui():
         def worker():
             try:
                 res = preview_quality(path, "size", key, log, target_mb=target_mb,
-                                       denoise_level=denoise_level, speed=speed)
+                                       denoise_level=denoise_level, speed=speed, resolution=resolution)
+                res["resolution"] = resolution
                 root.after(0, lambda: show_preview_window(path, res))
             except Exception as e:
                 err = str(e)
@@ -1350,7 +1438,8 @@ def run_gui():
                     res = estimate_one(path, est_mode, settings["key"], log,
                                         target_mb=settings["target_mb"], quality_level=settings["level"],
                                         manual_value=settings["manual_value"],
-                                        denoise_level=settings["denoise_level"], speed=settings["speed"])
+                                        denoise_level=settings["denoise_level"], speed=settings["speed"],
+                                        resolution=settings["resolution"])
                     if res is None:
                         log("  تعذر عمل تقدير لهذا الملف (تخطّيته).\n")
                         continue
@@ -1359,6 +1448,9 @@ def run_gui():
                     log(f"  الحجم الحالي: {before_mb:.0f} MB  →  الحجم المتوقع بعد الضغط: "
                         f"~{est_mb:.0f} MB (توفير تقريبي {saved_pct:.0f}%)")
                     log(f"  الجودة المتوقعة: {res['verdict']}")
+                    if settings["resolution"] != "original":
+                        log("  (ملاحظة: رقم SSIM هون يقارن بعد تكبير النسخة المصغّرة لحجم الأصل، فيطلع "
+                            "أقل مما لو شفتها بحجمها الطبيعي المصغّر.)")
                     if settings["mode"] == "smart_percent":
                         target_pct = settings["smart_percent"]
                         if saved_pct >= target_pct:
@@ -1399,6 +1491,7 @@ def run_gui():
         copy_audio = settings["copy_audio"]
         delete_originals = settings["delete_originals"]
         speed = settings["speed"]
+        resolution = settings["resolution"]
 
         if output_dir:
             try:
@@ -1469,7 +1562,7 @@ def run_gui():
                                              denoise_level=denoise_level, output_dir=output_dir,
                                              smart_percent=smart_percent, copy_audio=copy_audio,
                                              progress_cb=file_progress_cb, cancel_event=cancel_event,
-                                             speed=speed)
+                                             speed=speed, resolution=resolution)
                     after_mb = os.path.getsize(out_path) / (1024 * 1024)
                     total_before += before_mb
                     total_after += after_mb
@@ -1567,6 +1660,8 @@ def run_gui():
                 denoise_var.set(saved["denoise_label"])
             if saved.get("speed_label") in SPEED_LEVEL_LABELS.values():
                 speed_var.set(saved["speed_label"])
+            if saved.get("resolution_label") in RESOLUTION_LEVEL_LABELS.values():
+                resolution_var.set(saved["resolution_label"])
             saved_encoder_key = saved.get("encoder_key")
             if saved_encoder_key:
                 for lbl, k in label_to_key.items():
@@ -1594,6 +1689,7 @@ def run_gui():
                 "smart_percent": smart_percent_var.get(),
                 "denoise_label": denoise_var.get(),
                 "speed_label": speed_var.get(),
+                "resolution_label": resolution_var.get(),
                 "encoder_key": label_to_key.get(encoder_choice.get()),
                 "output_mode": output_mode_var.get(),
                 "output_dir": output_dir_var.get(),
