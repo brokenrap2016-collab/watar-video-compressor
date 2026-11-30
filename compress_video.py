@@ -228,7 +228,7 @@ FFPROBE = find_tool("ffprobe.exe") or find_tool("ffprobe")
 def get_duration_seconds(path):
     cmd = [FFPROBE, "-v", "error", "-show_entries", "format=duration",
            "-of", "json", path]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     data = json.loads(out.stdout)
     return float(data["format"]["duration"])
 
@@ -236,7 +236,7 @@ def get_duration_seconds(path):
 def get_resolution(path):
     cmd = [FFPROBE, "-v", "error", "-select_streams", "v:0",
            "-show_entries", "stream=width,height", "-of", "json", path]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     streams = json.loads(out.stdout).get("streams", [])
     if not streams:
         return None
@@ -256,7 +256,7 @@ def is_4k_or_above(path):
 
 def available_encoders():
     out = subprocess.run([FFMPEG, "-hide_banner", "-encoders"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
     text = out.stdout
     return {
         "av1_nvenc": "av1_nvenc" in text,
@@ -342,7 +342,7 @@ def probe_stream_info(path):
     """يرجع قائمة بمعلومات كل مسار (ستريم) بالملف: index, codec_type, codec_name, bit_rate."""
     cmd = [FFPROBE, "-v", "error", "-show_entries",
            "stream=index,codec_type,codec_name,bit_rate", "-of", "json", path]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return json.loads(out.stdout).get("streams", [])
 
 
@@ -601,15 +601,15 @@ def run_checked(cmd, log, progress_cb=None, total_duration=None, cancel_event=No
     log("  > " + " ".join(cmd))
 
     if not (progress_cb and total_duration):
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             raise subprocess.CalledProcessError(proc.returncode, cmd,
-                                                 output=proc.stdout, stderr=proc.stderr)
+                                                 output=proc.stdout, stderr=proc.stderr or "")
         return
 
     full_cmd = cmd + ["-progress", "pipe:1", "-nostats"]
-    proc = subprocess.Popen(full_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, bufsize=1)
+    proc = subprocess.Popen(full_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, bufsize=1)
     stderr_text = []
 
     def read_stderr():
@@ -800,11 +800,15 @@ def measure_ssim(reference_path, encoded_path, log):
     cmd = [FFMPEG, "-i", encoded_path, "-i", reference_path, "-filter_complex",
            "[0:v][1:v]scale2ref=flags=bicubic[enc][ref];[enc][ref]ssim",
            "-f", "null", "-"]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    m = re.search(r"All:([0-9.]+)", proc.stderr)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        stderr_text = proc.stderr or ""
+    except Exception:
+        stderr_text = ""
+    m = re.search(r"All:([0-9.]+)", stderr_text)
     if m:
         return float(m.group(1))
-    log("  تعذر قياس SSIM لهذه العيّنة.")
+    log("  تعذر قياس SSIM لهذه العيّنة (ما أثّر على الضغط نفسه، بس تقدير الجودة مش متوفر لهذه العيّنة).")
     return None
 
 
