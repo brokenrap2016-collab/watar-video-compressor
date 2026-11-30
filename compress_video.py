@@ -989,8 +989,14 @@ def run_gui():
 
     root = dnd_root_cls()
     root.title("Watar Production - ضاغط فيديوهات وتر")
-    root.geometry("720x960")
-    root.resizable(False, True)
+    root.geometry("1180x700")
+    root.minsize(1000, 560)
+    root.resizable(True, True)
+    try:
+        root.state("zoomed")  # يفتح البرنامج ملء الشاشة دايماً (ويندوز) - عشان كل
+        # شيء يبين مهما كانت دقة شاشة المستخدم، وبدون شريط تمرير أو قص لأي قسم.
+    except Exception:
+        pass
 
     # --- مظهر حديث (ألوان العلامة + ثيم ttk أنظف من الافتراضي) ----------------
     BRAND_BLUE = "#2d6cdf"
@@ -1013,7 +1019,7 @@ def run_gui():
         holder = tk.Frame(parent, bg=BG)
         holder.pack(fill="x", padx=12, pady=(14, 2))
         tk.Label(holder, text=text, anchor="e", justify="right", bg=BG, fg=BRAND_BLUE,
-                 wraplength=680, font=("Segoe UI", 11, "bold")).pack(fill="x")
+                 wraplength=400, font=("Segoe UI", 11, "bold")).pack(fill="x")
         ttk.Separator(holder, orient="horizontal").pack(fill="x", pady=(3, 0))
         return holder
 
@@ -1030,8 +1036,20 @@ def run_gui():
 
     tk.Label(root, text="اختر دقة واحدة فقط (4K وحتى 360p) - الدقة والضغط مرتبطان ببعض تماماً متل "
                          "أنظمة البث (يوتيوب وغيره): كل ما نزلت الدقة صغر الحجم أكثر وبفرق جودة بسيط جداً.",
-             bg=BG, fg=BRAND_BLUE, justify="right", wraplength=680,
+             bg=BG, fg=BRAND_BLUE, justify="right", wraplength=1100,
              font=("Segoe UI", 9)).pack(pady=(0, 6))
+
+    # --- تخطيط بالعرض: عمودان جنب بعض بدل عمود واحد طويل -----------------------
+    # عمود يمين = الفيديوهات + المعاينة + السجل + أزرار التنفيذ (الأهم للعين بقراءة
+    # عربي من اليمين لليسار). عمود يسار = كل إعدادات الضغط (طريقة/مرمّز/دقة/سرعة/
+    # تنعيم/مكان حفظ). هيك الارتفاع الكلي يصغر كثير وكل شيء يبين بدون قص.
+    main_row = tk.Frame(root, bg=BG)
+    main_row.pack(fill="both", expand=True, padx=10, pady=(4, 0))
+    right_col = tk.Frame(main_row, bg=BG)
+    right_col.pack(side="right", fill="both", expand=True, padx=(8, 0))
+    left_col = tk.Frame(main_row, bg=BG, width=430)
+    left_col.pack(side="right", fill="y", padx=(0, 8))
+    left_col.pack_propagate(False)
 
     files = []  # قائمة مسارات الفيديوهات بالدفعة
     label_to_key = {}  # نص قائمة المرمّز -> المفتاح الداخلي
@@ -1052,13 +1070,11 @@ def run_gui():
     eta_var = tk.StringVar(value="")
     cancel_event = threading.Event()
 
-    pad = {"padx": 12, "pady": 6}
-
     # --- قائمة الملفات ---------------------------------------------------
-    section_header(root, "١) الفيديوهات المطلوب ضغطها")
+    section_header(right_col, "١) الفيديوهات المطلوب ضغطها")
 
-    list_frame = tk.Frame(root); list_frame.pack(fill="x", padx=12)
-    files_listbox = tk.Listbox(list_frame, height=6, width=84, selectmode="extended")
+    list_frame = tk.Frame(right_col); list_frame.pack(fill="x", padx=12)
+    files_listbox = tk.Listbox(list_frame, height=7, width=60, selectmode="extended")
     files_listbox.pack(side="left", fill="x", expand=True)
     scroll = tk.Scrollbar(list_frame, command=files_listbox.yview)
     scroll.pack(side="right", fill="y")
@@ -1150,7 +1166,7 @@ def run_gui():
         files.clear()
         refresh_listbox()
 
-    btn_row = tk.Frame(root); btn_row.pack(fill="x", padx=12, pady=4)
+    btn_row = tk.Frame(right_col); btn_row.pack(fill="x", padx=12, pady=4)
     tk.Button(btn_row, text="أضف ملفات...", command=add_files).pack(side="left", padx=4)
     tk.Button(btn_row, text="أضف مجلد كامل...", command=add_folder).pack(side="left", padx=4)
     tk.Button(btn_row, text="إزالة المحدد", command=remove_selected).pack(side="left", padx=4)
@@ -1177,27 +1193,39 @@ def run_gui():
             files_listbox.dnd_bind("<<Drop>>", handle_drop)
             root.drop_target_register(dnd_files_const)
             root.dnd_bind("<<Drop>>", handle_drop)
-            tk.Label(root, text="(تقدر كمان تسحب وتفلت ملفات أو مجلدات فيديو مباشرة على هذه النافذة)",
-                     fg="#777", anchor="w").pack(fill="x", padx=12)
+            tk.Label(right_col, text="(تقدر كمان تسحب وتفلت ملفات أو مجلدات فيديو مباشرة على هذه النافذة)",
+                     fg="#777", bg=BG, anchor="w").pack(fill="x", padx=12)
         except Exception:
             pass
 
     # --- معاينة سريعة (صورة قبل/بعد) ---------------------------------------
-    preview_frame = tk.Frame(root); preview_frame.pack(fill="x", padx=12, pady=(2, 6))
-    tk.Label(preview_frame,
-             text="معاينة سريعة: اختر فيديو من القائمة فوق (أو اتركه فاضي ليأخذ أول فيديو بالقائمة)،\n"
-                  "اكتب الحجم الذي تريد أن يخرج به الفيديو، وشوف صورة فريم حقيقي قبل وبعد الضغط:",
+    section_header(right_col, "معاينة سريعة (صورة قبل/بعد)")
+    preview_frame = tk.Frame(right_col, bg=BG); preview_frame.pack(fill="x", padx=12, pady=(2, 6))
+    tk.Label(preview_frame, bg=BG,
+             text="اختر فيديو من القائمة فوق (أو اتركه فاضي ليأخذ أول فيديو بالقائمة)، اكتب الحجم\n"
+                  "الذي تريد أن يخرج به الفيديو، وشوف صورة فريم حقيقي قبل وبعد الضغط:",
              anchor="w", justify="right").pack(anchor="w")
-    preview_row = tk.Frame(preview_frame); preview_row.pack(anchor="w", pady=4)
+    preview_row = tk.Frame(preview_frame, bg=BG); preview_row.pack(anchor="w", pady=4)
     preview_size_var = tk.StringVar(value="4000")
-    tk.Label(preview_row, text="الحجم المطلوب (ميجابايت):").pack(side="left")
+    tk.Label(preview_row, text="الحجم المطلوب (ميجابايت):", bg=BG).pack(side="left")
     tk.Entry(preview_row, textvariable=preview_size_var, width=10).pack(side="left", padx=6)
     preview_btn = tk.Button(preview_row, text="معاينة الجودة (صورة قبل/بعد)", command=lambda: run_preview())
     preview_btn.pack(side="left", padx=10)
 
-    # --- الطريقة -----------------------------------------------------------
-    section_header(root, "٢) طريقة الضغط (اختر واحدة فقط)")
-    mode_row = tk.Frame(root); mode_row.pack(fill="x", padx=12)
+    # --- السجل والحالة (بعمود الملفات) --------------------------------------
+    log_box = tk.Text(right_col, height=14, width=70, state="disabled")
+    log_box.pack(fill="both", expand=True, padx=12, pady=(4, 6))
+
+    def log(text):
+        log_box["state"] = "normal"
+        log_box.insert("end", text + "\n")
+        log_box.see("end")
+        log_box["state"] = "disabled"
+        log_box.update_idletasks()
+
+    # --- الطريقة (بعمود الإعدادات) -------------------------------------------
+    section_header(left_col, "٢) طريقة الضغط (اختر واحدة فقط)")
+    mode_row = tk.Frame(left_col, bg=BG); mode_row.pack(fill="x", padx=12)
     tk.Radiobutton(mode_row, text="جودة عالية تلقائياً (موصى به - أصغر حجم ممكن بنفس الجودة)",
                     variable=mode_var, value="quality", command=lambda: refresh_mode()).pack(anchor="w")
     tk.Radiobutton(mode_row, text="تصغير بنسبة ثابتة لكل فيديو (ذكي - جودة أولاً، ثم أقرب نسبة ممكنة بدون التضحية بالجودة)",
@@ -1205,36 +1233,36 @@ def run_gui():
     tk.Radiobutton(mode_row, text="حجم ملف محدد (لو لازم تلتزم بحد أقصى صارم)",
                     variable=mode_var, value="size", command=lambda: refresh_mode()).pack(anchor="w")
 
-    quality_frame = tk.Frame(root)
-    tk.Label(quality_frame, text="مستوى الجودة:", anchor="w").pack(anchor="w")
-    quality_menu = ttk.Combobox(quality_frame, textvariable=quality_level_var, state="readonly", width=55,
+    quality_frame = tk.Frame(left_col, bg=BG)
+    tk.Label(quality_frame, text="مستوى الجودة:", bg=BG, anchor="w").pack(anchor="w")
+    quality_menu = ttk.Combobox(quality_frame, textvariable=quality_level_var, state="readonly", width=42,
                                  values=list(QUALITY_LEVEL_LABELS.values()))
     quality_menu.pack(anchor="w", pady=2)
     tk.Label(quality_frame, text="تجاوز يدوي (اختياري - رقم CRF/CQ، أصغر = جودة أعلى وحجم أكبر):",
-             anchor="w").pack(anchor="w", pady=(6, 0))
+             bg=BG, anchor="w", wraplength=400, justify="right").pack(anchor="w", pady=(6, 0))
     tk.Entry(quality_frame, textvariable=manual_override_var, width=10).pack(anchor="w")
 
     smart_percent_var = tk.StringVar(value="80")
-    smart_frame = tk.Frame(root)
-    tk.Label(smart_frame,
+    smart_frame = tk.Frame(left_col, bg=BG)
+    tk.Label(smart_frame, bg=BG, wraplength=400,
              text="نسبة التصغير المطلوبة لكل فيديو (% من حجمه الأصلي هو، مثلاً 80 يعني يصير الحجم خُمس الأصلي تقريباً):",
              anchor="w", justify="right").pack(anchor="w")
     tk.Entry(smart_frame, textvariable=smart_percent_var, width=10).pack(anchor="w", pady=2)
-    tk.Label(smart_frame,
-             text="(يُجرَّب وضع الجودة العالية أولاً على كل فيديو؛ لو ما وصل للنسبة المطلوبة يُضغط أكثر، لكن بدون\n"
+    tk.Label(smart_frame, bg=BG, wraplength=400,
+             text="(يُجرَّب وضع الجودة العالية أولاً على كل فيديو؛ لو ما وصل للنسبة المطلوبة يُضغط أكثر، لكن بدون "
                   "النزول عن حد أدنى معقول للجودة حتى لو هذا يعني عدم الوصول للنسبة كاملة لفيديو صعب الضغط)",
              anchor="w", justify="right", fg="#777").pack(anchor="w")
 
-    size_frame = tk.Frame(root)
+    size_frame = tk.Frame(left_col, bg=BG)
     tk.Label(size_frame, text="الحجم المطلوب بعد الضغط (ميجابايت، مثلاً 4000 ≈ 4 جيجا):",
-             anchor="w").pack(anchor="w")
+             bg=BG, anchor="w", wraplength=400, justify="right").pack(anchor="w")
     tk.Entry(size_frame, textvariable=target_mb_var, width=14).pack(anchor="w", pady=2)
 
     # --- المرمّز -------------------------------------------------------------
     # (نرسم عنوان قسم المرمّز فوق هون - قبل تعريف refresh_mode - عشان نستخدمه
     # كنقطة ثابتة before= فنضمن ظهور لوحات الطريقة بمكانها الصحيح دايماً، مش
-    # آخر النافذة كل ما تغيّرت الطريقة المختارة.)
-    encoder_section = section_header(root, "٣) طريقة الترميز")
+    # آخر عمود الإعدادات كل ما تغيّرت الطريقة المختارة.)
+    encoder_section = section_header(left_col, "٣) طريقة الترميز")
 
     def refresh_mode():
         quality_frame.pack_forget()
@@ -1249,60 +1277,60 @@ def run_gui():
         else:
             size_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
 
-    encoder_menu = ttk.Combobox(root, textvariable=encoder_choice, state="readonly", width=63)
+    encoder_menu = ttk.Combobox(left_col, textvariable=encoder_choice, state="readonly", width=44)
     encoder_menu.pack(anchor="w", padx=12)
 
     # --- الدقة (الريزوليوشن) - أهم خيار جديد، نفس فلسفة اليوتيوب --------------
-    section_header(root, "٤) الدقة النهائية (اختر واحدة فقط)")
-    tk.Label(root, text="كل دقة مربوطة تلقائياً بمستوى ضغط مختلف (متل سلّم الجودة/الحجم باليوتيوب):\n"
+    section_header(left_col, "٤) الدقة النهائية (اختر واحدة فقط)")
+    tk.Label(left_col, text="كل دقة مربوطة تلقائياً بمستوى ضغط مختلف (متل سلّم الجودة/الحجم باليوتيوب):\n"
                          "4K = أعلى جودة وأكبر حجم، وكل ما نزلت الدقة صغر الحجم أكثر. البرنامج ما يكبّر\n"
                          "فيديو أصلاً أصغر من الدقة المختارة أبداً.",
              anchor="w", justify="right", bg=BG, fg="#555",
              font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    resolution_menu = ttk.Combobox(root, textvariable=resolution_var, state="readonly", width=63,
+    resolution_menu = ttk.Combobox(left_col, textvariable=resolution_var, state="readonly", width=44,
                                     values=list(RESOLUTION_LEVEL_LABELS.values()))
     resolution_menu.pack(anchor="w", padx=12)
 
     # --- سرعة الضغط ----------------------------------------------------------
-    section_header(root, "٥) سرعة الضغط")
-    tk.Label(root, text="الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد يُلاحظ؛ اختر\n"
+    section_header(left_col, "٥) سرعة الضغط")
+    tk.Label(left_col, text="الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد يُلاحظ؛ اختر\n"
                          "\"أبطأ بكثير\" فقط لو عندك وقت ومحتاج أعلى كفاءة ضغط نظرياً:",
              anchor="w", justify="right", bg=BG, fg="#555",
              font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    speed_menu = ttk.Combobox(root, textvariable=speed_var, state="readonly", width=63,
+    speed_menu = ttk.Combobox(left_col, textvariable=speed_var, state="readonly", width=44,
                                values=list(SPEED_LEVEL_LABELS.values()))
     speed_menu.pack(anchor="w", padx=12)
 
     # --- تنعيم الضوضاء -------------------------------------------------------
-    section_header(root, "٦) تنعيم ضوضاء الكاميرا (اختياري)")
-    tk.Label(root, text="يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش - جرّبها وقارن؛ لفيديوهات\n"
+    section_header(left_col, "٦) تنعيم ضوضاء الكاميرا (اختياري)")
+    tk.Label(left_col, text="يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش - جرّبها وقارن؛ لفيديوهات\n"
                          "نظيفة أصلاً مثل تصوير الشاشة ما تفيد كثير:",
              anchor="w", justify="right", bg=BG, fg="#555",
              font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    denoise_menu = ttk.Combobox(root, textvariable=denoise_var, state="readonly", width=63,
+    denoise_menu = ttk.Combobox(left_col, textvariable=denoise_var, state="readonly", width=44,
                                  values=list(DENOISE_LEVEL_LABELS.values()))
     denoise_menu.pack(anchor="w", padx=12)
 
-    tk.Checkbutton(root, text="انسخ الصوت الأصلي بدون إعادة ترميز (أسرع وبدون أي فقدان بالصوت إطلاقاً - "
+    tk.Checkbutton(left_col, text="انسخ الصوت الأصلي بدون إعادة ترميز (أسرع وبدون أي فقدان بالصوت إطلاقاً - "
                                "لا يعمل مع وضع 'حجم ملف محدد' بدقة كاملة لأن حجم الصوت يبقى كما هو)",
                    variable=copy_audio_var, anchor="w", justify="right", bg=BG,
-                   wraplength=660).pack(fill="x", padx=12, pady=(6, 0))
+                   wraplength=400).pack(fill="x", padx=12, pady=(6, 0))
 
     # --- مكان الحفظ ----------------------------------------------------------
-    section_header(root, "٧) مكان حفظ الفيديوهات بعد الضغط")
+    section_header(left_col, "٧) مكان حفظ الفيديوهات بعد الضغط")
     output_mode_var = tk.StringVar(value="same")
     output_dir_var = tk.StringVar(value="")
 
-    output_mode_row = tk.Frame(root); output_mode_row.pack(fill="x", padx=12)
-    tk.Radiobutton(output_mode_row, text="نفس مكان الفيديو الأصلي (الافتراضي)",
+    output_mode_row = tk.Frame(left_col, bg=BG); output_mode_row.pack(fill="x", padx=12)
+    tk.Radiobutton(output_mode_row, text="نفس مكان الفيديو الأصلي (الافتراضي)", bg=BG,
                     variable=output_mode_var, value="same",
                     command=lambda: refresh_output_mode()).pack(anchor="w")
-    tk.Radiobutton(output_mode_row, text="مجلد محدد:",
+    tk.Radiobutton(output_mode_row, text="مجلد محدد:", bg=BG,
                     variable=output_mode_var, value="custom",
                     command=lambda: refresh_output_mode()).pack(anchor="w")
 
-    output_dir_frame = tk.Frame(root)
-    tk.Entry(output_dir_frame, textvariable=output_dir_var, width=58, state="readonly").pack(side="left", padx=(0, 6))
+    output_dir_frame = tk.Frame(left_col, bg=BG)
+    tk.Entry(output_dir_frame, textvariable=output_dir_var, width=28, state="readonly").pack(side="left", padx=(0, 6))
 
     def choose_output_dir():
         folder = filedialog.askdirectory()
@@ -1312,8 +1340,8 @@ def run_gui():
     tk.Button(output_dir_frame, text="اختر مجلد...", command=choose_output_dir).pack(side="left")
 
     delete_originals_cb = tk.Checkbutton(
-        root, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
-        variable=delete_originals_var, fg="#b00020", bg=BG, anchor="w")
+        left_col, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
+        variable=delete_originals_var, fg="#b00020", bg=BG, anchor="w", wraplength=400, justify="right")
     delete_originals_cb.pack(fill="x", padx=12, pady=(4, 0))
 
     def refresh_output_mode():
@@ -1325,16 +1353,6 @@ def run_gui():
             output_dir_frame.pack(fill="x", padx=12, pady=2, before=delete_originals_cb)
         else:
             output_dir_frame.pack_forget()
-
-    # --- السجل والحالة -------------------------------------------------------
-    log_box = tk.Text(root, height=13, width=84, state="disabled")
-
-    def log(text):
-        log_box["state"] = "normal"
-        log_box.insert("end", text + "\n")
-        log_box.see("end")
-        log_box["state"] = "disabled"
-        log_box.update_idletasks()
 
     def populate_encoders():
         enc = available_encoders()
@@ -1710,13 +1728,13 @@ def run_gui():
 
         threading.Thread(target=worker, daemon=True).start()
 
-    progress_row = tk.Frame(root); progress_row.pack(fill="x", padx=12, pady=(6, 0))
+    progress_row = tk.Frame(right_col, bg=BG); progress_row.pack(fill="x", padx=12, pady=(6, 0))
     progress_bar = ttk.Progressbar(progress_row, orient="horizontal", mode="determinate",
                                     maximum=100, variable=progress_var)
     progress_bar.pack(fill="x")
-    tk.Label(root, textvariable=eta_var, anchor="w", fg="#777").pack(fill="x", padx=12)
+    tk.Label(right_col, textvariable=eta_var, anchor="w", bg=BG, fg="#777").pack(fill="x", padx=12)
 
-    action_row = tk.Frame(root); action_row.pack(fill="x", padx=12, pady=10)
+    action_row = tk.Frame(right_col, bg=BG); action_row.pack(fill="x", padx=12, pady=10)
     estimate_btn = tk.Button(action_row, text="تقدير سريع (حجم وجودة قبل الضغط)", command=estimate,
                               bg="#555", fg="white", height=2)
     estimate_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -1726,10 +1744,9 @@ def run_gui():
                           height=2, state="disabled")
     stop_btn.pack(side="left", fill="x", padx=(6, 0))
 
-    log_box.pack(padx=12, pady=6)
-    tk.Label(root, textvariable=status, anchor="w", fg="#555").pack(fill="x", padx=12)
-    tk.Label(root, text="© Watar Production — جميع الحقوق محفوظة", fg="#999",
-             font=("Segoe UI", 8)).pack(pady=(2, 10))
+    tk.Label(right_col, textvariable=status, anchor="w", bg=BG, fg="#555").pack(fill="x", padx=12)
+    tk.Label(root, text="© Watar Production — جميع الحقوق محفوظة", bg=BG, fg="#999",
+             font=("Segoe UI", 8)).pack(pady=(2, 8))
 
     populate_encoders()
     refresh_mode()
