@@ -97,11 +97,13 @@ def speed_presets(speed_key):
     return SPEED_PRESETS.get(speed_key, SPEED_PRESETS[SPEED_DEFAULT])
 
 
-# تصغير الدقة (الريزوليوشن): أقوى وسيلة لتصغير الحجم بدون التأثير على الجودة
-# المرئية عند نفس مستوى CRF/CQ، لأن عدد البكسلات يقل كثير فيقل عدد البتات
-# اللازمة، بينما جودة كل بكسل تضل نفسها. خيار واحد بس يُختار بكل مرة.
+# تصغير الدقة (الريزوليوشن): أقوى وسيلة لتصغير الحجم، لأن عدد البكسلات يقل
+# كثير فيقل عدد البتات اللازمة. سلّم دقات بنفس فلسفة اليوتيوب: خيار واحد بس
+# يُختار من 4K (الأعلى جودة) نزولاً لـ360p (الأصغر حجماً) - كل دقة أقل تُضغط
+# بشكل أقوى شوي كمان (مو بس تصغير بكسلات) فيصير الفرق بالحجم والجودة بين كل
+# دقة وأخرى واضح ومقصود، تماماً متل سلّم الجودة/الحجم اللي بستخدمه اليوتيوب.
 RESOLUTION_PRESETS = {
-    "original": None,
+    "4k": 2160,
     "1080p": 1080,
     "720p": 720,
     "480p": 480,
@@ -109,14 +111,38 @@ RESOLUTION_PRESETS = {
 }
 
 RESOLUTION_LEVEL_LABELS = {
-    "original": "الدقة الأصلية (بدون أي تغيير بالريزوليوشن)",
-    "1080p": "1080p - فل إتش دي (تصغير كبير بالحجم، جودة شبه مطابقة للأصل)",
-    "720p": "720p - إتش دي (تصغير أكبر بالحجم، جودة ممتازة لمعظم الاستخدامات)",
-    "480p": "480p (تصغير كبير جداً بالحجم - مناسب للمشاركة السريعة عبر الإنترنت)",
-    "360p": "360p (أصغر حجم ممكن - جودة أساسية فقط، لأضيق حالات رفع الإنترنت)",
+    "4k": "4K - أعلى جودة ممكنة (أكبر حجم، أدق تفاصيل - الخيار الأقوى)",
+    "1080p": "1080p - فل إتش دي (جودة ممتازة جداً، حجم أصغر بكثير من 4K)",
+    "720p": "720p - إتش دي (جودة عالية جداً، حجم أصغر أكثر - يناسب معظم الاستخدامات)",
+    "480p": "480p (جودة جيدة، حجم صغير جداً - يناسب المشاركة السريعة عبر الإنترنت)",
+    "360p": "360p (أصغر حجم ممكن، جودة أساسية - لأضيق حالات رفع الإنترنت)",
 }
 
-RESOLUTION_DEFAULT = "original"
+RESOLUTION_DEFAULT = "4k"
+
+# فرق إضافي بقيمة CRF/CQ لكل درجة دقة (فوق تأثير تصغير البكسلات نفسه) - رقم
+# أكبر = ضغط أقوى/حجم أصغر. هيك "4K" يطلع فعلاً أعلى جودة مطلقة (أقل ضغط لكل
+# بكسل كمان)، و"360p" يطلع أصغر حجم ممكن فعلاً (أقوى ضغط لكل بكسل كمان) - نفس
+# فكرة سلّم الجودة/الحجم باليوتيوب، مو بس نتيجة تصغير البكسلات تلقائياً.
+RESOLUTION_QUALITY_DELTA = {
+    "4k": -1,
+    "1080p": 0,
+    "720p": 1,
+    "480p": 3,
+    "360p": 5,
+}
+
+
+def resolve_quality_value(encoder_key, level, manual_value, resolution):
+    """يحسب قيمة CRF/CQ الفعلية. التجاوز اليدوي (manual_value) يُستخدم كما هو
+    بالضبط بدون أي تعديل - هو تحت تحكمك الكامل. غير هيك، ناخذ قيمة المستوى
+    المختار (high/balanced/smaller) ونعدّلها حسب الدقة المختارة ليطلع سلّم
+    جودة/حجم حقيقي بين درجات الدقة."""
+    if manual_value is not None:
+        return manual_value
+    base = QUALITY_PRESETS[encoder_key][level]
+    delta = RESOLUTION_QUALITY_DELTA.get(resolution, 0)
+    return max(0, min(51, base + delta))
 
 
 def build_scale_filter(path, resolution_key):
@@ -406,21 +432,33 @@ def audio_args(audio_kbps, copy_audio=False):
 
 
 def build_nvenc_bitrate_cmd(path, out_path, codec, video_kbps, audio_kbps, vf=None,
-                             map_args=None, sub_args=None, copy_audio=False, speed=SPEED_DEFAULT):
+                             map_args=None, sub_args=None, copy_audio=False, speed=SPEED_DEFAULT,
+                             use_multipass=True):
     v_bitrate = f"{int(video_kbps)}k"
-    maxrate = f"{int(video_kbps * 1.5)}k"
-    bufsize = f"{int(video_kbps * 2)}k"
+    # نشدّ maxrate/bufsize أكثر من قبل (كانت 1.5x/2x) عشان ما يصير فرق كبير
+    # بين البتريت الفعلي والمطلوب بالمشاهد المعقّدة/الحركة العالية - هذا كان
+    # سبب رئيسي لطلوع حجم أكبر بكثير من المطلوب بوضع "حجم ملف محدد".
+    maxrate = f"{int(video_kbps * 1.3)}k"
+    bufsize = f"{int(video_kbps * 1.5)}k"
     nvenc_preset = speed_presets(speed)["nvenc"]
-    return [
+    cmd = [
         FFMPEG, "-y", "-i", path,
         *(map_args or []),
         "-c:v", codec, "-preset", nvenc_preset, "-rc", "vbr",
+    ]
+    if use_multipass:
+        # "multipass fullres": يخلي NVENC يسوي تحليل كامل للفيديو قبل الترميز
+        # الفعلي (متل الترميز على مرحلتين بالمعالج) - هاد يخلي البتريت الفعلي
+        # يطابق المطلوب بدقة أعلى بكثير، بدل ما يعتمد بس على تخمين لحظي سريع.
+        cmd += ["-multipass", "fullres"]
+    cmd += [
         "-b:v", v_bitrate, "-maxrate", maxrate, "-bufsize", bufsize,
         *_vf_args(vf),
         *audio_args(audio_kbps, copy_audio),
         *(sub_args or []),
         out_path,
     ]
+    return cmd
 
 
 def build_x26x_2pass_cmds(path, out_path, codec, video_kbps, audio_kbps, vf=None,
@@ -471,7 +509,19 @@ def compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps
         log(f"  الترميز بواسطة {encoder_key} (كرت الشاشة) لحجم مستهدف...")
         cmd = build_nvenc_bitrate_cmd(path, out_path, encoder_key, video_kbps, audio_kbps, vf,
                                        map_args, sub_args, copy_audio, speed=speed)
-        run_checked(cmd, log, progress_cb=progress_cb, total_duration=duration, cancel_event=cancel_event)
+        try:
+            run_checked(cmd, log, progress_cb=progress_cb, total_duration=duration, cancel_event=cancel_event)
+        except subprocess.CalledProcessError as e:
+            # لو تعريف كرت الشاشة/ffmpeg قديم وما بعرف "multipass"، نعيد المحاولة
+            # بدونها (أدق قليلاً بالحجم، لكن أضمن توافقاً).
+            if "multipass" in (e.stderr or "").lower():
+                log("  (خيار multipass غير مدعوم بهذا الإصدار - إعادة المحاولة بدونه...)")
+                cmd = build_nvenc_bitrate_cmd(path, out_path, encoder_key, video_kbps, audio_kbps, vf,
+                                               map_args, sub_args, copy_audio, speed=speed,
+                                               use_multipass=False)
+                run_checked(cmd, log, progress_cb=progress_cb, total_duration=duration, cancel_event=cancel_event)
+            else:
+                raise
     elif encoder_key in ("libx265", "libx264"):
         log(f"  الترميز بالمعالج ({encoder_key}، مرحلتين) لحجم مستهدف...")
         pass1, pass2 = build_x26x_2pass_cmds(path, out_path, encoder_key, video_kbps, audio_kbps, vf,
@@ -527,7 +577,7 @@ def build_quality_cmd(path, out_path, encoder_key, quality_value, audio_kbps, vf
 def compress_quality(path, out_path, encoder_key, level, manual_value, log, audio_kbps=AUDIO_KBPS_DEFAULT,
                       denoise_level="off", copy_audio=False, progress_cb=None, cancel_event=None,
                       speed=SPEED_DEFAULT, resolution=RESOLUTION_DEFAULT):
-    value = manual_value if manual_value is not None else QUALITY_PRESETS[encoder_key][level]
+    value = resolve_quality_value(encoder_key, level, manual_value, resolution)
     vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
     map_args, sub_args = build_map_args(path, log)
     log(f"  الترميز بواسطة {encoder_key} بجودة ثابتة (قيمة {value})"
@@ -791,7 +841,7 @@ def estimate_one(path, mode, encoder_key, log, target_mb=None, quality_level=Non
         target_video_kbps = max(compute_video_kbps(target_mb, duration, audio_kbps), 150)
     quality_value = None
     if mode == "quality":
-        quality_value = manual_value if manual_value is not None else QUALITY_PRESETS[encoder_key][quality_level]
+        quality_value = resolve_quality_value(encoder_key, quality_level, manual_value, resolution)
 
     sample_kbps_list, ssim_list, tmp_files = [], [], []
     try:
@@ -888,7 +938,7 @@ def preview_quality(path, mode, encoder_key, log, target_mb=None, quality_level=
             else:
                 cmd = build_x26x_singlepass_cmd(raw, enc, encoder_key, target_video_kbps, audio_kbps, vf, speed=speed)
         else:
-            quality_value = manual_value if manual_value is not None else QUALITY_PRESETS[encoder_key][quality_level]
+            quality_value = resolve_quality_value(encoder_key, quality_level, manual_value, resolution)
             cmd = build_quality_cmd(raw, enc, encoder_key, quality_value, audio_kbps, vf, speed=speed)
         run_checked(cmd, log)
 
@@ -939,8 +989,33 @@ def run_gui():
 
     root = dnd_root_cls()
     root.title("Watar Production - ضاغط فيديوهات وتر")
-    root.geometry("700x900")
+    root.geometry("720x960")
     root.resizable(False, True)
+
+    # --- مظهر حديث (ألوان العلامة + ثيم ttk أنظف من الافتراضي) ----------------
+    BRAND_BLUE = "#2d6cdf"
+    BG = "#f4f6f9"
+    CARD_BG = "#ffffff"
+    root.configure(bg=BG)
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+    style.configure("TCombobox", padding=4)
+    style.configure("Accent.TButton", background=BRAND_BLUE, foreground="#ffffff",
+                     font=("Segoe UI", 10, "bold"), padding=6)
+    style.map("Accent.TButton", background=[("active", "#1d57c2")])
+
+    def section_header(parent, text):
+        """عنوان قسم بخط واضح وبارز مع خط فاصل تحته - لتقسيم الواجهة لأقسام
+        مرتبة وواضحة بدل نص عادي متشابه لكل شيء."""
+        holder = tk.Frame(parent, bg=BG)
+        holder.pack(fill="x", padx=12, pady=(14, 2))
+        tk.Label(holder, text=text, anchor="e", justify="right", bg=BG, fg=BRAND_BLUE,
+                 wraplength=680, font=("Segoe UI", 11, "bold")).pack(fill="x")
+        ttk.Separator(holder, orient="horizontal").pack(fill="x", pady=(3, 0))
+        return holder
 
     # --- الشعار (مضمّن بالملف نفسه - بدون أي صورة خارجية) --------------------
     logo_refs = []  # نحتفظ بمرجع للصور حتى ما تُحذف من الذاكرة (قيد معروف بـ tkinter)
@@ -949,13 +1024,14 @@ def run_gui():
         icon_img = tk.PhotoImage(data=LOGO_ICON_PNG_B64)
         root.iconphoto(True, icon_img)
         logo_refs.extend([header_img, icon_img])
-        tk.Label(root, image=header_img).pack(pady=(10, 2))
+        tk.Label(root, image=header_img, bg=BG).pack(pady=(10, 2))
     except Exception:
         pass  # لو حصلت أي مشكلة بتحميل الشعار، البرنامج يستمر بالعمل عادي بدونه
 
-    tk.Label(root, text="الدقة (الريزليوشن) لا تتغيّر أبداً - تبقى نفس دقة الفيديو الأصلي دائماً "
-                         "(4K يضل 4K)، والبرنامج يركّز فقط على ترميز أذكى يحافظ على الجودة بأقل حجم ممكن.",
-             fg="#2d6cdf", justify="right", wraplength=660).pack(pady=(0, 6))
+    tk.Label(root, text="اختر دقة واحدة فقط (4K وحتى 360p) - الدقة والضغط مرتبطان ببعض تماماً متل "
+                         "أنظمة البث (يوتيوب وغيره): كل ما نزلت الدقة صغر الحجم أكثر وبفرق جودة بسيط جداً.",
+             bg=BG, fg=BRAND_BLUE, justify="right", wraplength=680,
+             font=("Segoe UI", 9)).pack(pady=(0, 6))
 
     files = []  # قائمة مسارات الفيديوهات بالدفعة
     label_to_key = {}  # نص قائمة المرمّز -> المفتاح الداخلي
@@ -979,7 +1055,7 @@ def run_gui():
     pad = {"padx": 12, "pady": 6}
 
     # --- قائمة الملفات ---------------------------------------------------
-    tk.Label(root, text="١) الفيديوهات المطلوب ضغطها:", anchor="w").pack(fill="x", **pad)
+    section_header(root, "١) الفيديوهات المطلوب ضغطها")
 
     list_frame = tk.Frame(root); list_frame.pack(fill="x", padx=12)
     files_listbox = tk.Listbox(list_frame, height=6, width=84, selectmode="extended")
@@ -1120,7 +1196,7 @@ def run_gui():
     preview_btn.pack(side="left", padx=10)
 
     # --- الطريقة -----------------------------------------------------------
-    tk.Label(root, text="٢) الطريقة:", anchor="w").pack(fill="x", **pad)
+    section_header(root, "٢) طريقة الضغط (اختر واحدة فقط)")
     mode_row = tk.Frame(root); mode_row.pack(fill="x", padx=12)
     tk.Radiobutton(mode_row, text="جودة عالية تلقائياً (موصى به - أصغر حجم ممكن بنفس الجودة)",
                     variable=mode_var, value="quality", command=lambda: refresh_mode()).pack(anchor="w")
@@ -1154,55 +1230,66 @@ def run_gui():
              anchor="w").pack(anchor="w")
     tk.Entry(size_frame, textvariable=target_mb_var, width=14).pack(anchor="w", pady=2)
 
+    # --- المرمّز -------------------------------------------------------------
+    # (نرسم عنوان قسم المرمّز فوق هون - قبل تعريف refresh_mode - عشان نستخدمه
+    # كنقطة ثابتة before= فنضمن ظهور لوحات الطريقة بمكانها الصحيح دايماً، مش
+    # آخر النافذة كل ما تغيّرت الطريقة المختارة.)
+    encoder_section = section_header(root, "٣) طريقة الترميز")
+
     def refresh_mode():
         quality_frame.pack_forget()
         smart_frame.pack_forget()
         size_frame.pack_forget()
         m = mode_var.get()
         if m == "quality":
-            quality_frame.pack(fill="x", padx=12, pady=2)
+            quality_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
         elif m == "smart_percent":
-            quality_frame.pack(fill="x", padx=12, pady=2)
-            smart_frame.pack(fill="x", padx=12, pady=2)
+            quality_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
+            smart_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
         else:
-            size_frame.pack(fill="x", padx=12, pady=2)
+            size_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
 
-    # --- المرمّز -------------------------------------------------------------
-    tk.Label(root, text="٣) طريقة الترميز:", anchor="w").pack(fill="x", **pad)
     encoder_menu = ttk.Combobox(root, textvariable=encoder_choice, state="readonly", width=63)
     encoder_menu.pack(anchor="w", padx=12)
 
-    # --- سرعة الضغط ----------------------------------------------------------
-    tk.Label(root, text="٤) سرعة الضغط (الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد\n"
-                         "يُلاحظ؛ اختر \"أبطأ بكثير\" فقط لو عندك وقت ومحتاج أعلى كفاءة ضغط نظرياً):",
-             anchor="w", justify="right").pack(fill="x", **pad)
-    speed_menu = ttk.Combobox(root, textvariable=speed_var, state="readonly", width=63,
-                               values=list(SPEED_LEVEL_LABELS.values()))
-    speed_menu.pack(anchor="w", padx=12)
-
-    # --- الدقة (الريزوليوشن) ---------------------------------------------------
-    tk.Label(root, text="٥) الدقة (الريزوليوشن) النهائية - خيار واحد بس: تصغير الدقة أقوى وسيلة لتصغير\n"
-                         "الحجم كثير مع بقاء الجودة ممتازة (البرنامج ما يكبّر فيديو أصلاً أصغر من اختيارك):",
-             anchor="w", justify="right").pack(fill="x", **pad)
+    # --- الدقة (الريزوليوشن) - أهم خيار جديد، نفس فلسفة اليوتيوب --------------
+    section_header(root, "٤) الدقة النهائية (اختر واحدة فقط)")
+    tk.Label(root, text="كل دقة مربوطة تلقائياً بمستوى ضغط مختلف (متل سلّم الجودة/الحجم باليوتيوب):\n"
+                         "4K = أعلى جودة وأكبر حجم، وكل ما نزلت الدقة صغر الحجم أكثر. البرنامج ما يكبّر\n"
+                         "فيديو أصلاً أصغر من الدقة المختارة أبداً.",
+             anchor="w", justify="right", bg=BG, fg="#555",
+             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
     resolution_menu = ttk.Combobox(root, textvariable=resolution_var, state="readonly", width=63,
                                     values=list(RESOLUTION_LEVEL_LABELS.values()))
     resolution_menu.pack(anchor="w", padx=12)
 
+    # --- سرعة الضغط ----------------------------------------------------------
+    section_header(root, "٥) سرعة الضغط")
+    tk.Label(root, text="الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد يُلاحظ؛ اختر\n"
+                         "\"أبطأ بكثير\" فقط لو عندك وقت ومحتاج أعلى كفاءة ضغط نظرياً:",
+             anchor="w", justify="right", bg=BG, fg="#555",
+             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
+    speed_menu = ttk.Combobox(root, textvariable=speed_var, state="readonly", width=63,
+                               values=list(SPEED_LEVEL_LABELS.values()))
+    speed_menu.pack(anchor="w", padx=12)
+
     # --- تنعيم الضوضاء -------------------------------------------------------
-    tk.Label(root, text="٦) تنعيم ضوضاء الكاميرا قبل الضغط (يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش -\n"
-                         "جرّبها وقارن؛ لفيديوهات نظيفة أصلاً مثل تصوير الشاشة ما تفيد كثير):",
-             anchor="w", justify="right").pack(fill="x", **pad)
+    section_header(root, "٦) تنعيم ضوضاء الكاميرا (اختياري)")
+    tk.Label(root, text="يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش - جرّبها وقارن؛ لفيديوهات\n"
+                         "نظيفة أصلاً مثل تصوير الشاشة ما تفيد كثير:",
+             anchor="w", justify="right", bg=BG, fg="#555",
+             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
     denoise_menu = ttk.Combobox(root, textvariable=denoise_var, state="readonly", width=63,
                                  values=list(DENOISE_LEVEL_LABELS.values()))
     denoise_menu.pack(anchor="w", padx=12)
 
     tk.Checkbutton(root, text="انسخ الصوت الأصلي بدون إعادة ترميز (أسرع وبدون أي فقدان بالصوت إطلاقاً - "
                                "لا يعمل مع وضع 'حجم ملف محدد' بدقة كاملة لأن حجم الصوت يبقى كما هو)",
-                   variable=copy_audio_var, anchor="w", justify="right",
-                   wraplength=660).pack(fill="x", padx=12, pady=(2, 0))
+                   variable=copy_audio_var, anchor="w", justify="right", bg=BG,
+                   wraplength=660).pack(fill="x", padx=12, pady=(6, 0))
 
     # --- مكان الحفظ ----------------------------------------------------------
-    tk.Label(root, text="٧) مكان حفظ الفيديوهات بعد الضغط:", anchor="w").pack(fill="x", **pad)
+    section_header(root, "٧) مكان حفظ الفيديوهات بعد الضغط")
     output_mode_var = tk.StringVar(value="same")
     output_dir_var = tk.StringVar(value="")
 
@@ -1224,14 +1311,20 @@ def run_gui():
 
     tk.Button(output_dir_frame, text="اختر مجلد...", command=choose_output_dir).pack(side="left")
 
+    delete_originals_cb = tk.Checkbutton(
+        root, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
+        variable=delete_originals_var, fg="#b00020", bg=BG, anchor="w")
+    delete_originals_cb.pack(fill="x", padx=12, pady=(4, 0))
+
     def refresh_output_mode():
+        # نستخدم before= ثابت (قبل خانة حذف الأصل) عشان لما نظهر هذا الإطار
+        # يرجع لمكانه الصحيح بالضبط بدل ما ينزل آخر النافذة كل مرة نعيد إظهاره
+        # (pack() بدون before= يحطه دايماً آخر كل العناصر المرسومة لهسا، مش بمكانه
+        # الأصلي - وهذا كان سبب اختفاء خانة اختيار مجلد الحفظ).
         if output_mode_var.get() == "custom":
-            output_dir_frame.pack(fill="x", padx=12, pady=2)
+            output_dir_frame.pack(fill="x", padx=12, pady=2, before=delete_originals_cb)
         else:
             output_dir_frame.pack_forget()
-
-    tk.Checkbutton(root, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
-                   variable=delete_originals_var, fg="#b00020", anchor="w").pack(fill="x", padx=12, pady=(4, 0))
 
     # --- السجل والحالة -------------------------------------------------------
     log_box = tk.Text(root, height=13, width=84, state="disabled")
@@ -1362,7 +1455,7 @@ def run_gui():
                 f"~{res['estimated_mb']:.0f} MB\n"
                 f"الجودة المتوقعة: {res['verdict']}   (SSIM: {ssim_txt})\n"
                 "ملاحظة: هذه معاينة على عيّنة قصيرة فقط، فالنتيجة النهائية الحقيقية قد تختلف شوي.")
-        if res.get("resolution") and res["resolution"] != "original":
+        if res.get("resolution") and res["resolution"] != "4k":
             info += ("\nملاحظة إضافية: اخترت تصغير الدقة، فرقم SSIM هون يقارن النسخة المصغّرة بعد تكبيرها "
                      "مرة ثانية لحجم الأصل - فيطلع الرقم أقل مما لو شفت الفيديو بحجمه الطبيعي المصغّر "
                      "(على شاشة أصغر أو جوال مثلاً) حيث الفرق أخف بكثير مما يوحي الرقم.")
@@ -1448,7 +1541,7 @@ def run_gui():
                     log(f"  الحجم الحالي: {before_mb:.0f} MB  →  الحجم المتوقع بعد الضغط: "
                         f"~{est_mb:.0f} MB (توفير تقريبي {saved_pct:.0f}%)")
                     log(f"  الجودة المتوقعة: {res['verdict']}")
-                    if settings["resolution"] != "original":
+                    if settings["resolution"] != "4k":
                         log("  (ملاحظة: رقم SSIM هون يقارن بعد تكبير النسخة المصغّرة لحجم الأصل، فيطلع "
                             "أقل مما لو شفتها بحجمها الطبيعي المصغّر.)")
                     if settings["mode"] == "smart_percent":
