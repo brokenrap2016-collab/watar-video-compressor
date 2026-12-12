@@ -49,6 +49,7 @@ QUALITY_PRESETS = {
     "libx265":     {"high": 18, "balanced": 21, "smaller": 24},
     "libx264":     {"high": 16, "balanced": 19, "smaller": 22},
     "hevc_nvenc":  {"high": 19, "balanced": 23, "smaller": 27},
+    "h264_nvenc":  {"high": 17, "balanced": 21, "smaller": 25},
     "av1_nvenc":   {"high": 22, "balanced": 27, "smaller": 32},
 }
 
@@ -261,6 +262,7 @@ def available_encoders():
     return {
         "av1_nvenc": "av1_nvenc" in text,
         "hevc_nvenc": "hevc_nvenc" in text,
+        "h264_nvenc": "h264_nvenc" in text,
         "libx265": "libx265" in text,
         "libx264": "libx264" in text,
     }
@@ -505,7 +507,7 @@ def compress_target_size(path, out_path, target_mb, encoder_key, log, audio_kbps
     vf = combine_vf(DENOISE_FILTERS.get(denoise_level), build_scale_filter(path, resolution))
     map_args, sub_args = build_map_args(path, log)
 
-    if encoder_key in ("av1_nvenc", "hevc_nvenc"):
+    if encoder_key in ("av1_nvenc", "hevc_nvenc", "h264_nvenc"):
         log(f"  الترميز بواسطة {encoder_key} (كرت الشاشة) لحجم مستهدف...")
         cmd = build_nvenc_bitrate_cmd(path, out_path, encoder_key, video_kbps, audio_kbps, vf,
                                        map_args, sub_args, copy_audio, speed=speed)
@@ -560,7 +562,7 @@ def build_quality_cmd(path, out_path, encoder_key, quality_value, audio_kbps, vf
             *(sub_args or []),
             out_path,
         ]
-    elif encoder_key in ("hevc_nvenc", "av1_nvenc"):
+    elif encoder_key in ("hevc_nvenc", "av1_nvenc", "h264_nvenc"):
         return [
             FFMPEG, "-y", "-i", path,
             *(map_args or []),
@@ -863,7 +865,7 @@ def estimate_one(path, mode, encoder_key, log, target_mb=None, quality_level=Non
 
             if mode == "quality":
                 cmd = build_quality_cmd(raw, enc, encoder_key, quality_value, audio_kbps, vf, speed=speed)
-            elif encoder_key in ("av1_nvenc", "hevc_nvenc"):
+            elif encoder_key in ("av1_nvenc", "hevc_nvenc", "h264_nvenc"):
                 cmd = build_nvenc_bitrate_cmd(raw, enc, encoder_key, target_video_kbps, audio_kbps, vf, speed=speed)
             else:
                 cmd = build_x26x_singlepass_cmd(raw, enc, encoder_key, target_video_kbps, audio_kbps, vf, speed=speed)
@@ -937,7 +939,7 @@ def preview_quality(path, mode, encoder_key, log, target_mb=None, quality_level=
 
         if mode == "size":
             target_video_kbps = max(compute_video_kbps(target_mb, duration, audio_kbps), 150)
-            if encoder_key in ("av1_nvenc", "hevc_nvenc"):
+            if encoder_key in ("av1_nvenc", "hevc_nvenc", "h264_nvenc"):
                 cmd = build_nvenc_bitrate_cmd(raw, enc, encoder_key, target_video_kbps, audio_kbps, vf, speed=speed)
             else:
                 cmd = build_x26x_singlepass_cmd(raw, enc, encoder_key, target_video_kbps, audio_kbps, vf, speed=speed)
@@ -1367,6 +1369,9 @@ def run_gui():
         if enc["hevc_nvenc"]:
             opt = "HEVC/H.265 (كرت الشاشة NVIDIA - سريع)"
             label_to_key[opt] = "hevc_nvenc"; options.append(opt)
+        if enc["h264_nvenc"]:
+            opt = "H.264 (كرت الشاشة NVIDIA - سريع جداً، متوافق مع كل شيء)"
+            label_to_key[opt] = "h264_nvenc"; options.append(opt)
         if enc["libx265"]:
             opt = "HEVC/H.265 (المعالج - أبطأ، أفضل جودة لكل بت)"
             label_to_key[opt] = "libx265"; options.append(opt)
