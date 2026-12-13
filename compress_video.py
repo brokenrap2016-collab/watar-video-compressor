@@ -1085,6 +1085,46 @@ def run_gui():
         ttk.Separator(holder, orient="horizontal").pack(fill="x", pady=(3, 0))
         return holder
 
+    def collapsible_section(parent, text, start_open=True):
+        """قسم قابل للطي: نقرة على السهم أو العنوان تفتحه أو تسكّره. هيك
+        المستخدم يفتح بس الأقسام يلي محتاج يعدّلها هلأ، وبالتالي البرنامج
+        بيشتغل ويبين كامل على أي مقاس شاشة - حتى لو كل الأقسام مفتوحة مع
+        بعض ما بتضل تبين، تقدر تسكّر يلي مش محتاجه وتوصل لأي خيار تاني.
+        يرجع content_frame - فيه تُضاف كل عناصر هذا القسم (بدل left_col)."""
+        holder = tk.Frame(parent, bg=BG)
+        holder.pack(fill="x", padx=12, pady=(14, 2))
+
+        header_row = tk.Frame(holder, bg=BG)
+        header_row.pack(fill="x")
+
+        content_frame = tk.Frame(parent, bg=BG)
+        state = {"open": start_open}
+
+        def toggle():
+            if state["open"]:
+                content_frame.pack_forget()
+                toggle_btn.config(text="◀")
+            else:
+                content_frame.pack(fill="x", padx=12, after=holder)
+                toggle_btn.config(text="▼")
+            state["open"] = not state["open"]
+
+        title_lbl = tk.Label(header_row, text=text, anchor="e", justify="right", bg=BG,
+                              fg=BRAND_BLUE, wraplength=360, font=("Segoe UI", 11, "bold"),
+                              cursor="hand2")
+        title_lbl.pack(side="right", fill="x", expand=True)
+        toggle_btn = tk.Button(header_row, text=("▼" if start_open else "◀"), command=toggle,
+                                bg=BG, bd=0, fg=BRAND_BLUE, activebackground=BG, cursor="hand2",
+                                font=("Segoe UI", 10, "bold"), width=2)
+        toggle_btn.pack(side="right", padx=(0, 4))
+        title_lbl.bind("<Button-1>", lambda _e: toggle())
+        ttk.Separator(holder, orient="horizontal").pack(fill="x", pady=(3, 0))
+
+        if start_open:
+            content_frame.pack(fill="x", padx=12, after=holder)
+
+        return content_frame
+
     # --- الشعار (مضمّن بالملف نفسه - بدون أي صورة خارجية) --------------------
     logo_refs = []  # نحتفظ بمرجع للصور حتى ما تُحذف من الذاكرة (قيد معروف بـ tkinter)
     try:
@@ -1286,8 +1326,11 @@ def run_gui():
         log_box.update_idletasks()
 
     # --- الطريقة (بعمود الإعدادات) -------------------------------------------
-    section_header(left_col, "٢) طريقة الضغط (اختر واحدة فقط)")
-    mode_row = tk.Frame(left_col, bg=BG); mode_row.pack(fill="x", padx=12)
+    # كل قسم هون قابل للطي (زر ▼/◀ جنب العنوان) - هيك مهما كان مقاس شاشتك،
+    # تقدر تسكّر الأقسام يلي مش محتاجها هلأ وتوصل لأي خيار بالبرنامج دايماً،
+    # بدل ما تعتمد بس على التمرير (سكرول).
+    mode_content = collapsible_section(left_col, "٢) طريقة الضغط (اختر واحدة فقط)", start_open=True)
+    mode_row = tk.Frame(mode_content, bg=BG); mode_row.pack(fill="x")
     tk.Radiobutton(mode_row, text="جودة عالية تلقائياً (موصى به - أصغر حجم ممكن بنفس الجودة)",
                     variable=mode_var, value="quality", command=lambda: refresh_mode()).pack(anchor="w")
     tk.Radiobutton(mode_row, text="تصغير بنسبة ثابتة لكل فيديو (ذكي - جودة أولاً، ثم أقرب نسبة ممكنة بدون التضحية بالجودة)",
@@ -1295,7 +1338,7 @@ def run_gui():
     tk.Radiobutton(mode_row, text="حجم ملف محدد (لو لازم تلتزم بحد أقصى صارم)",
                     variable=mode_var, value="size", command=lambda: refresh_mode()).pack(anchor="w")
 
-    quality_frame = tk.Frame(left_col, bg=BG)
+    quality_frame = tk.Frame(mode_content, bg=BG)
     tk.Label(quality_frame, text="مستوى الجودة:", bg=BG, anchor="w").pack(anchor="w")
     quality_menu = ttk.Combobox(quality_frame, textvariable=quality_level_var, state="readonly", width=42,
                                  values=list(QUALITY_LEVEL_LABELS.values()))
@@ -1305,7 +1348,7 @@ def run_gui():
     tk.Entry(quality_frame, textvariable=manual_override_var, width=10).pack(anchor="w")
 
     smart_percent_var = tk.StringVar(value="80")
-    smart_frame = tk.Frame(left_col, bg=BG)
+    smart_frame = tk.Frame(mode_content, bg=BG)
     tk.Label(smart_frame, bg=BG, wraplength=400,
              text="نسبة التصغير المطلوبة لكل فيديو (% من حجمه الأصلي هو، مثلاً 80 يعني يصير الحجم خُمس الأصلي تقريباً):",
              anchor="w", justify="right").pack(anchor="w")
@@ -1315,16 +1358,10 @@ def run_gui():
                   "النزول عن حد أدنى معقول للجودة حتى لو هذا يعني عدم الوصول للنسبة كاملة لفيديو صعب الضغط)",
              anchor="w", justify="right", fg="#777").pack(anchor="w")
 
-    size_frame = tk.Frame(left_col, bg=BG)
+    size_frame = tk.Frame(mode_content, bg=BG)
     tk.Label(size_frame, text="الحجم المطلوب بعد الضغط (ميجابايت، مثلاً 4000 ≈ 4 جيجا):",
              bg=BG, anchor="w", wraplength=400, justify="right").pack(anchor="w")
     tk.Entry(size_frame, textvariable=target_mb_var, width=14).pack(anchor="w", pady=2)
-
-    # --- المرمّز -------------------------------------------------------------
-    # (نرسم عنوان قسم المرمّز فوق هون - قبل تعريف refresh_mode - عشان نستخدمه
-    # كنقطة ثابتة before= فنضمن ظهور لوحات الطريقة بمكانها الصحيح دايماً، مش
-    # آخر عمود الإعدادات كل ما تغيّرت الطريقة المختارة.)
-    encoder_section = section_header(left_col, "٣) طريقة الترميز")
 
     def refresh_mode():
         quality_frame.pack_forget()
@@ -1332,58 +1369,60 @@ def run_gui():
         size_frame.pack_forget()
         m = mode_var.get()
         if m == "quality":
-            quality_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
+            quality_frame.pack(fill="x", pady=2)
         elif m == "smart_percent":
-            quality_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
-            smart_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
+            quality_frame.pack(fill="x", pady=2)
+            smart_frame.pack(fill="x", pady=2)
         else:
-            size_frame.pack(fill="x", padx=12, pady=2, before=encoder_section)
+            size_frame.pack(fill="x", pady=2)
 
-    encoder_menu = ttk.Combobox(left_col, textvariable=encoder_choice, state="readonly", width=44)
-    encoder_menu.pack(anchor="w", padx=12)
+    # --- المرمّز -------------------------------------------------------------
+    encoder_content = collapsible_section(left_col, "٣) طريقة الترميز", start_open=False)
+    encoder_menu = ttk.Combobox(encoder_content, textvariable=encoder_choice, state="readonly", width=44)
+    encoder_menu.pack(anchor="w")
 
     # --- الدقة (الريزوليوشن) - أهم خيار جديد، نفس فلسفة اليوتيوب --------------
-    section_header(left_col, "٤) الدقة النهائية (اختر واحدة فقط)")
-    tk.Label(left_col, text="كل دقة مربوطة تلقائياً بمستوى ضغط مختلف (متل سلّم الجودة/الحجم باليوتيوب):\n"
+    resolution_content = collapsible_section(left_col, "٤) الدقة النهائية (اختر واحدة فقط)", start_open=False)
+    tk.Label(resolution_content, text="كل دقة مربوطة تلقائياً بمستوى ضغط مختلف (متل سلّم الجودة/الحجم باليوتيوب):\n"
                          "4K = أعلى جودة وأكبر حجم، وكل ما نزلت الدقة صغر الحجم أكثر. البرنامج ما يكبّر\n"
                          "فيديو أصلاً أصغر من الدقة المختارة أبداً.",
              anchor="w", justify="right", bg=BG, fg="#555",
-             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    resolution_menu = ttk.Combobox(left_col, textvariable=resolution_var, state="readonly", width=44,
+             font=("Segoe UI", 8)).pack(fill="x", pady=(0, 4))
+    resolution_menu = ttk.Combobox(resolution_content, textvariable=resolution_var, state="readonly", width=44,
                                     values=list(RESOLUTION_LEVEL_LABELS.values()))
-    resolution_menu.pack(anchor="w", padx=12)
+    resolution_menu.pack(anchor="w")
 
     # --- سرعة الضغط ----------------------------------------------------------
-    section_header(left_col, "٥) سرعة الضغط")
-    tk.Label(left_col, text="الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد يُلاحظ؛ اختر\n"
+    speed_content = collapsible_section(left_col, "٥) سرعة الضغط", start_open=False)
+    tk.Label(speed_content, text="الإعداد الافتراضي \"متوازن\" سريع جداً مع فرق جودة لا يكاد يُلاحظ؛ اختر\n"
                          "\"أبطأ بكثير\" فقط لو عندك وقت ومحتاج أعلى كفاءة ضغط نظرياً:",
              anchor="w", justify="right", bg=BG, fg="#555",
-             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    speed_menu = ttk.Combobox(left_col, textvariable=speed_var, state="readonly", width=44,
+             font=("Segoe UI", 8)).pack(fill="x", pady=(0, 4))
+    speed_menu = ttk.Combobox(speed_content, textvariable=speed_var, state="readonly", width=44,
                                values=list(SPEED_LEVEL_LABELS.values()))
-    speed_menu.pack(anchor="w", padx=12)
+    speed_menu.pack(anchor="w")
 
     # --- تنعيم الضوضاء -------------------------------------------------------
-    section_header(left_col, "٦) تنعيم ضوضاء الكاميرا (اختياري)")
-    tk.Label(left_col, text="يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش - جرّبها وقارن؛ لفيديوهات\n"
+    denoise_content = collapsible_section(left_col, "٦) تنعيم ضوضاء الكاميرا (اختياري)", start_open=False)
+    tk.Label(denoise_content, text="يصغّر الحجم إضافياً للفيديوهات فيها حبيبات/تشويش - جرّبها وقارن؛ لفيديوهات\n"
                          "نظيفة أصلاً مثل تصوير الشاشة ما تفيد كثير:",
              anchor="w", justify="right", bg=BG, fg="#555",
-             font=("Segoe UI", 8)).pack(fill="x", padx=12, pady=(0, 4))
-    denoise_menu = ttk.Combobox(left_col, textvariable=denoise_var, state="readonly", width=44,
+             font=("Segoe UI", 8)).pack(fill="x", pady=(0, 4))
+    denoise_menu = ttk.Combobox(denoise_content, textvariable=denoise_var, state="readonly", width=44,
                                  values=list(DENOISE_LEVEL_LABELS.values()))
-    denoise_menu.pack(anchor="w", padx=12)
+    denoise_menu.pack(anchor="w")
 
-    tk.Checkbutton(left_col, text="انسخ الصوت الأصلي بدون إعادة ترميز (أسرع وبدون أي فقدان بالصوت إطلاقاً - "
+    tk.Checkbutton(denoise_content, text="انسخ الصوت الأصلي بدون إعادة ترميز (أسرع وبدون أي فقدان بالصوت إطلاقاً - "
                                "لا يعمل مع وضع 'حجم ملف محدد' بدقة كاملة لأن حجم الصوت يبقى كما هو)",
                    variable=copy_audio_var, anchor="w", justify="right", bg=BG,
-                   wraplength=400).pack(fill="x", padx=12, pady=(6, 0))
+                   wraplength=360).pack(fill="x", pady=(6, 0))
 
     # --- مكان الحفظ ----------------------------------------------------------
-    section_header(left_col, "٧) مكان حفظ الفيديوهات بعد الضغط")
+    output_content = collapsible_section(left_col, "٧) مكان حفظ الفيديوهات بعد الضغط", start_open=False)
     output_mode_var = tk.StringVar(value="same")
     output_dir_var = tk.StringVar(value="")
 
-    output_mode_row = tk.Frame(left_col, bg=BG); output_mode_row.pack(fill="x", padx=12)
+    output_mode_row = tk.Frame(output_content, bg=BG); output_mode_row.pack(fill="x")
     tk.Radiobutton(output_mode_row, text="نفس مكان الفيديو الأصلي (الافتراضي)", bg=BG,
                     variable=output_mode_var, value="same",
                     command=lambda: refresh_output_mode()).pack(anchor="w")
@@ -1391,7 +1430,7 @@ def run_gui():
                     variable=output_mode_var, value="custom",
                     command=lambda: refresh_output_mode()).pack(anchor="w")
 
-    output_dir_frame = tk.Frame(left_col, bg=BG)
+    output_dir_frame = tk.Frame(output_content, bg=BG)
     tk.Entry(output_dir_frame, textvariable=output_dir_var, width=28, state="readonly").pack(side="left", padx=(0, 6))
 
     def choose_output_dir():
@@ -1402,9 +1441,9 @@ def run_gui():
     tk.Button(output_dir_frame, text="اختر مجلد...", command=choose_output_dir).pack(side="left")
 
     delete_originals_cb = tk.Checkbutton(
-        left_col, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
-        variable=delete_originals_var, fg="#b00020", bg=BG, anchor="w", wraplength=400, justify="right")
-    delete_originals_cb.pack(fill="x", padx=12, pady=(4, 0))
+        output_content, text="⚠ احذف الفيديو الأصلي تلقائياً بعد نجاح الضغط (لا يمكن التراجع عن الحذف!)",
+        variable=delete_originals_var, fg="#b00020", bg=BG, anchor="w", wraplength=360, justify="right")
+    delete_originals_cb.pack(fill="x", pady=(4, 0))
 
     def refresh_output_mode():
         # نستخدم before= ثابت (قبل خانة حذف الأصل) عشان لما نظهر هذا الإطار
@@ -1412,7 +1451,7 @@ def run_gui():
         # (pack() بدون before= يحطه دايماً آخر كل العناصر المرسومة لهسا، مش بمكانه
         # الأصلي - وهذا كان سبب اختفاء خانة اختيار مجلد الحفظ).
         if output_mode_var.get() == "custom":
-            output_dir_frame.pack(fill="x", padx=12, pady=2, before=delete_originals_cb)
+            output_dir_frame.pack(fill="x", pady=2, before=delete_originals_cb)
         else:
             output_dir_frame.pack_forget()
 
