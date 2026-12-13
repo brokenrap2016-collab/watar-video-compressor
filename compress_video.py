@@ -433,6 +433,13 @@ def audio_args(audio_kbps, copy_audio=False):
     return ["-c:a", "aac", "-b:a", f"{audio_kbps}k"]
 
 
+FASTSTART_ARGS = ["-movflags", "+faststart"]
+# "+faststart" ينقل جدول بيانات الفيديو (moov atom) لبداية الملف بدل نهايته.
+# بدونها، أي منصة/متصفح (خصوصاً على الآيفون) بيضطر ينزّل الملف كامل أو يعمل
+# طلبات إضافية بس يلاقي هذا الجدول قبل ما يقدر يبدأ التشغيل أصلاً - وهذا سبب
+# شائع جداً لفيديو بيتأخر كثير بالتحميل وبيتقطع لما يُرفع على منصة ويب/تطبيق.
+
+
 def build_nvenc_bitrate_cmd(path, out_path, codec, video_kbps, audio_kbps, vf=None,
                              map_args=None, sub_args=None, copy_audio=False, speed=SPEED_DEFAULT,
                              use_multipass=True):
@@ -458,6 +465,7 @@ def build_nvenc_bitrate_cmd(path, out_path, codec, video_kbps, audio_kbps, vf=No
         *_vf_args(vf),
         *audio_args(audio_kbps, copy_audio),
         *(sub_args or []),
+        *FASTSTART_ARGS,
         out_path,
     ]
     return cmd
@@ -477,13 +485,13 @@ def build_x26x_2pass_cmds(path, out_path, codec, video_kbps, audio_kbps, vf=None
                  *_vf_args(vf), "-x265-params", "pass=1", "-an", "-f", "mp4", null_out]
         pass2 = [FFMPEG, "-y", "-i", path, *(map_args or []), "-c:v", "libx265", "-preset", x26x_preset,
                  "-b:v", v_bitrate, *_vf_args(vf), "-x265-params", "pass=2",
-                 *audio_args(audio_kbps, copy_audio), *(sub_args or []), out_path]
+                 *audio_args(audio_kbps, copy_audio), *(sub_args or []), *FASTSTART_ARGS, out_path]
     else:  # libx264
         pass1 = [FFMPEG, "-y", "-i", path, *pass1_map, "-c:v", "libx264", "-preset", x26x_preset, "-b:v", v_bitrate,
                  *_vf_args(vf), "-pass", "1", "-an", "-f", "mp4", null_out]
         pass2 = [FFMPEG, "-y", "-i", path, *(map_args or []), "-c:v", "libx264", "-preset", x26x_preset,
                  "-b:v", v_bitrate, *_vf_args(vf), "-pass", "2",
-                 *audio_args(audio_kbps, copy_audio), *(sub_args or []), out_path]
+                 *audio_args(audio_kbps, copy_audio), *(sub_args or []), *FASTSTART_ARGS, out_path]
     return pass1, pass2
 
 
@@ -560,6 +568,7 @@ def build_quality_cmd(path, out_path, encoder_key, quality_value, audio_kbps, vf
             *_vf_args(vf),
             *audio_args(audio_kbps, copy_audio),
             *(sub_args or []),
+            *FASTSTART_ARGS,
             out_path,
         ]
     elif encoder_key in ("hevc_nvenc", "av1_nvenc", "h264_nvenc"):
@@ -571,6 +580,7 @@ def build_quality_cmd(path, out_path, encoder_key, quality_value, audio_kbps, vf
             *_vf_args(vf),
             *audio_args(audio_kbps, copy_audio),
             *(sub_args or []),
+            *FASTSTART_ARGS,
             out_path,
         ]
     raise ValueError(f"ترميز غير معروف: {encoder_key}")
