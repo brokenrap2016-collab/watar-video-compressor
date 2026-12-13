@@ -1036,6 +1036,12 @@ def run_gui():
     outer_canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
     outer_scrollbar = ttk.Scrollbar(root, orient="vertical", command=outer_canvas.yview)
     outer_canvas.configure(yscrollcommand=outer_scrollbar.set)
+    # بدون "yscrollincrement"، كل ضغطة على سهم شريط التمرير أو "نقرة" عجلة
+    # الماوس بتحرك المحتوى بكسلات قليلة جداً فقط (قيمة افتراضية صغيرة جداً من
+    # tkinter) - فيحتاج المستخدم عشرات الضغطات/النقرات ليوصل لآخر المحتوى،
+    # ويبين له كإنه "ما عم يتحرك" أو "وصل لآخره" وهو لسا ببداية القائمة فعلياً.
+    # نخليها 28 بكسل بكل ضغطة/نقرة عشان التمرير يكون سريع وعملي فعلاً.
+    outer_canvas.configure(yscrollincrement=28)
     outer_scrollbar.pack(side="left", fill="y")
     outer_canvas.pack(side="right", fill="both", expand=True)
 
@@ -1053,7 +1059,9 @@ def run_gui():
     outer_canvas.bind("<Configure>", _on_canvas_configure)
 
     def _on_mousewheel(event):
-        outer_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        # كل "نقرة" من عجلة الماوس بتحرك 3 وحدات (٣ × ٢٨ بكسل) عشان التمرير
+        # يحس سريع وطبيعي، مش بطيء وممل.
+        outer_canvas.yview_scroll(int(-3 * (event.delta / 120)), "units")
 
     def _bind_mousewheel(_event=None):
         outer_canvas.bind_all("<MouseWheel>", _on_mousewheel)
@@ -1867,6 +1875,14 @@ def run_gui():
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
+
+    # تحديث أخير ومضمون لمنطقة التمرير بعد ما كل قسم وكل زر صار موجود فعلياً
+    # بالواجهة (بدل الاعتماد بس على أحداث <Configure> التلقائية) - عشان نضمن
+    # ١٠٠٪؜ إن شريط التمرير يوصل فعلياً لآخر شيء بالنافذة (زر الحفظ، السجل،
+    # الخ) ومش يتوقف قبل الوصول له بسبب أي قص أو تأخير بحساب الارتفاع.
+    root.update_idletasks()
+    outer_canvas.configure(scrollregion=outer_canvas.bbox("all"))
+
     root.mainloop()
 
 
