@@ -1029,6 +1029,44 @@ def run_gui():
                      font=("Segoe UI", 10, "bold"), padding=6)
     style.map("Accent.TButton", background=[("active", "#1d57c2")])
 
+    # --- حاوية قابلة للتمرير (scroll) لكل محتوى النافذة -----------------------
+    # حتى لو شاشة المستخدم أصغر مما توقعنا (دقة شاشة مختلفة، تكبير خط/DPI أعلى،
+    # الخ)، ما بصير أي قسم أو زر "يختفي" تحت حافة الشاشة بشكل نهائي - ببساطة
+    # بيصير فيه تمرير (سكرول) عمودي يوصّل لكل شيء مهما كان ارتفاع المحتوى.
+    outer_canvas = tk.Canvas(root, bg=BG, highlightthickness=0)
+    outer_scrollbar = ttk.Scrollbar(root, orient="vertical", command=outer_canvas.yview)
+    outer_canvas.configure(yscrollcommand=outer_scrollbar.set)
+    outer_scrollbar.pack(side="left", fill="y")
+    outer_canvas.pack(side="right", fill="both", expand=True)
+
+    content = tk.Frame(outer_canvas, bg=BG)
+    content_window = outer_canvas.create_window((0, 0), window=content, anchor="nw")
+
+    def _on_content_configure(_event=None):
+        outer_canvas.configure(scrollregion=outer_canvas.bbox("all"))
+    content.bind("<Configure>", _on_content_configure)
+
+    def _on_canvas_configure(event):
+        # نخلي عرض المحتوى يطابق عرض الكانفاس دايماً، حتى تبقى الأعمدة بنفس
+        # النسب (يمين/يسار) مهما تغيّر حجم النافذة.
+        outer_canvas.itemconfig(content_window, width=event.width)
+    outer_canvas.bind("<Configure>", _on_canvas_configure)
+
+    def _on_mousewheel(event):
+        outer_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    def _bind_mousewheel(_event=None):
+        outer_canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+    def _unbind_mousewheel(_event=None):
+        outer_canvas.unbind_all("<MouseWheel>")
+
+    # نربط عجلة الماوس فقط وقت ما المؤشر فوق منطقة الكانفاس نفسها - هيك قائمة
+    # الفيديوهات وصندوق السجل (يلي إلهم تمرير داخلي خاص فيهم) يضلوا يشتغلوا
+    # بعجلة الماوس بشكل طبيعي لما المؤشر يكون فوقهم بالتحديد.
+    outer_canvas.bind("<Enter>", _bind_mousewheel)
+    outer_canvas.bind("<Leave>", _unbind_mousewheel)
+
     def section_header(parent, text):
         """عنوان قسم بخط واضح وبارز مع خط فاصل تحته - لتقسيم الواجهة لأقسام
         مرتبة وواضحة بدل نص عادي متشابه لكل شيء."""
@@ -1046,11 +1084,11 @@ def run_gui():
         icon_img = tk.PhotoImage(data=LOGO_ICON_PNG_B64)
         root.iconphoto(True, icon_img)
         logo_refs.extend([header_img, icon_img])
-        tk.Label(root, image=header_img, bg=BG).pack(pady=(10, 2))
+        tk.Label(content, image=header_img, bg=BG).pack(pady=(10, 2))
     except Exception:
         pass  # لو حصلت أي مشكلة بتحميل الشعار، البرنامج يستمر بالعمل عادي بدونه
 
-    tk.Label(root, text="اختر دقة واحدة فقط (4K وحتى 360p) - الدقة والضغط مرتبطان ببعض تماماً متل "
+    tk.Label(content, text="اختر دقة واحدة فقط (4K وحتى 360p) - الدقة والضغط مرتبطان ببعض تماماً متل "
                          "أنظمة البث (يوتيوب وغيره): كل ما نزلت الدقة صغر الحجم أكثر وبفرق جودة بسيط جداً.",
              bg=BG, fg=BRAND_BLUE, justify="right", wraplength=1100,
              font=("Segoe UI", 9)).pack(pady=(0, 6))
@@ -1059,7 +1097,7 @@ def run_gui():
     # عمود يمين = الفيديوهات + المعاينة + السجل + أزرار التنفيذ (الأهم للعين بقراءة
     # عربي من اليمين لليسار). عمود يسار = كل إعدادات الضغط (طريقة/مرمّز/دقة/سرعة/
     # تنعيم/مكان حفظ). هيك الارتفاع الكلي يصغر كثير وكل شيء يبين بدون قص.
-    main_row = tk.Frame(root, bg=BG)
+    main_row = tk.Frame(content, bg=BG)
     main_row.pack(fill="both", expand=True, padx=10, pady=(4, 0))
     right_col = tk.Frame(main_row, bg=BG)
     right_col.pack(side="right", fill="both", expand=True, padx=(8, 0))
@@ -1764,7 +1802,7 @@ def run_gui():
     stop_btn.pack(side="left", fill="x", padx=(6, 0))
 
     tk.Label(right_col, textvariable=status, anchor="w", bg=BG, fg="#555").pack(fill="x", padx=12)
-    tk.Label(root, text="© Watar Production — جميع الحقوق محفوظة", bg=BG, fg="#999",
+    tk.Label(content, text="© Watar Production — جميع الحقوق محفوظة", bg=BG, fg="#999",
              font=("Segoe UI", 8)).pack(pady=(2, 8))
 
     populate_encoders()
